@@ -5,6 +5,6 @@
   "license": "MIT",
   "keywords": ["google-flow", "veo", "video", "image", "mcp"],
   "mcpServers": {
-    "flow": { "command": "npx", "args": ["-y", "google-flow-mcp"] }
+    "flow": { "command": "npx", "args": ["-y", "@abhiramvishal/google-flow-mcp"] }
   }
 }

@@ -27,25 +27,25 @@ It works by operating Flow's web page in a Chrome window that you sign in to you
 Needs Node 20+ and Google Chrome.
 
 ```bash
-npx -y google-flow-mcp login
+npx -y @abhiramvishal/google-flow-mcp login
 ```
 
 That opens a Chrome window with its own profile (`~/.flow-mcp/chrome-profile`). Sign in to Google there once. The sign-in is remembered. Then check the setup:
 
 ```bash
-npx -y google-flow-mcp doctor
+npx -y @abhiramvishal/google-flow-mcp doctor
 ```
 
 ### Claude Code
 
 ```bash
-claude mcp add flow -- npx -y google-flow-mcp
+claude mcp add flow -- npx -y @abhiramvishal/google-flow-mcp
 ```
 
 Install the skill so Claude knows how to direct shots and handle credits:
 
 ```bash
-npx -y google-flow-mcp install-skill
+npx -y @abhiramvishal/google-flow-mcp install-skill
 ```
 
 ### Claude Desktop, Cursor, and other clients
@@ -53,7 +53,7 @@ npx -y google-flow-mcp install-skill
 ```json
 {
   "mcpServers": {
-    "flow": { "command": "npx", "args": ["-y", "google-flow-mcp"] }
+    "flow": { "command": "npx", "args": ["-y", "@abhiramvishal/google-flow-mcp"] }
   }
 }
 ```
@@ -63,7 +63,7 @@ npx -y google-flow-mcp install-skill
 ```toml
 [mcp_servers.flow]
 command = "npx"
-args = ["-y", "google-flow-mcp"]
+args = ["-y", "@abhiramvishal/google-flow-mcp"]
 tool_timeout_sec = 900
 ```
 
