@@ -1,0 +1,10 @@
+{
+  "name": "flow-mcp",
+  "version": "1.0.0",
+  "description": "Generate Veo / Omni video and Nano Banana images in Google Flow from Claude, with your own Flow credits. Ships the MCP server and a skill for directing shots.",
+  "license": "MIT",
+  "keywords": ["google-flow", "veo", "video", "image", "mcp"],
+  "mcpServers": {
+    "flow": { "command": "npx", "args": ["-y", "flow-mcp"] }
+  }
+}

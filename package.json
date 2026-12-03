@@ -1,0 +1,53 @@
+{
+  "name": "flow-mcp",
+  "version": "1.0.0",
+  "description": "Unofficial MCP server for Google Flow: generate Veo / Omni video and Nano Banana images from Claude or any MCP client, in your own signed-in Chrome, with your own Flow credits",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abhiramvishal/flow-mcp.git"
+  },
+  "homepage": "https://github.com/abhiramvishal/flow-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/abhiramvishal/flow-mcp/issues"
+  },
+  "bin": {
+    "flow-mcp": "bin/flow-mcp.js"
+  },
+  "main": "src/server.js",
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    ".claude-plugin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "google-flow",
+    "veo",
+    "nano-banana",
+    "video-generation",
+    "claude",
+    "claude-code"
+  ],
+  "scripts": {
+    "start": "node bin/flow-mcp.js",
+    "login": "node bin/flow-mcp.js login",
+    "doctor": "node bin/flow-mcp.js doctor",
+    "inspect": "node bin/flow-mcp.js inspect",
+    "test": "node --test test/",
+    "smoke": "node scripts/smoke-test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "playwright-core": "^1.49.0",
+    "zod": "^3.24.0"
+  }
+}
