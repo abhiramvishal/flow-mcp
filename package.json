@@ -1,5 +1,5 @@
 {
-  "name": "flow-mcp",
+  "name": "google-flow-mcp",
   "version": "1.0.0",
   "description": "Unofficial MCP server for Google Flow: generate Veo / Omni video and Nano Banana images from Claude or any MCP client, in your own signed-in Chrome, with your own Flow credits",
   "type": "module",
@@ -13,7 +13,8 @@
     "url": "https://github.com/abhiramvishal/flow-mcp/issues"
   },
   "bin": {
-    "flow-mcp": "bin/flow-mcp.js"
+    "flow-mcp": "bin/flow-mcp.js",
+    "google-flow-mcp": "bin/flow-mcp.js"
   },
   "main": "src/server.js",
   "files": [

@@ -1,4 +1,4 @@
-# flow-mcp
+# google-flow-mcp
 
 Unofficial MCP server for [Google Flow](https://flow.google.com). It lets Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or any other MCP client generate Veo / Omni video and Nano Banana images in Flow, check progress, and download the results, using the Flow credits on your own Google account. No API key.
 
@@ -27,25 +27,25 @@ It works by operating Flow's web page in a Chrome window that you sign in to you
 Needs Node 20+ and Google Chrome.
 
 ```bash
-npx -y flow-mcp login
+npx -y google-flow-mcp login
 ```
 
 That opens a Chrome window with its own profile (`~/.flow-mcp/chrome-profile`). Sign in to Google there once. The sign-in is remembered. Then check the setup:
 
 ```bash
-npx -y flow-mcp doctor
+npx -y google-flow-mcp doctor
 ```
 
 ### Claude Code
 
 ```bash
-claude mcp add flow -- npx -y flow-mcp
+claude mcp add flow -- npx -y google-flow-mcp
 ```
 
 Install the skill so Claude knows how to direct shots and handle credits:
 
 ```bash
-npx -y flow-mcp install-skill
+npx -y google-flow-mcp install-skill
 ```
 
 ### Claude Desktop, Cursor, and other clients
@@ -53,7 +53,7 @@ npx -y flow-mcp install-skill
 ```json
 {
   "mcpServers": {
-    "flow": { "command": "npx", "args": ["-y", "flow-mcp"] }
+    "flow": { "command": "npx", "args": ["-y", "google-flow-mcp"] }
   }
 }
 ```
@@ -63,7 +63,7 @@ npx -y flow-mcp install-skill
 ```toml
 [mcp_servers.flow]
 command = "npx"
-args = ["-y", "flow-mcp"]
+args = ["-y", "google-flow-mcp"]
 tool_timeout_sec = 900
 ```
 
