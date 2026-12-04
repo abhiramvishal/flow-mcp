@@ -30,9 +30,13 @@ export function createJob(fields) {
   return job;
 }
 
-export function getJob(id) {
+/** Flow and Flow Music share this file; a job with no `service` is a Flow job. */
+const ofService = (service) => (j) => (service === 'music' ? j.service === 'music' : j.service !== 'music');
+
+/** The job with this id, or with no id the latest job of that service ('flow' or 'music'). */
+export function getJob(id, service = 'flow') {
   const jobs = readJobs();
-  return id ? jobs.find((j) => j.id === id) : jobs.at(-1);
+  return id ? jobs.find((j) => j.id === id) : jobs.filter(ofService(service)).at(-1);
 }
 
 export function updateJob(id, patch) {
@@ -44,8 +48,9 @@ export function updateJob(id, patch) {
   return jobs[i];
 }
 
-export function listJobs(limit = 10) {
-  return readJobs().slice(-limit).reverse();
+/** The newest jobs of one service, newest first. */
+export function listJobs(limit = 10, service = 'flow') {
+  return readJobs().filter(ofService(service)).slice(-limit).reverse();
 }
 
 export function recordSpend(entry) {

@@ -257,3 +257,14 @@ test('music tracks are placed on the timeline, pinned to shots, and survive a re
   assert.equal(film.removeMusic(dir, track.id).music.length, 0);
   assert.equal(film.loadFilm(dir).mix.shots, 0.8);
 });
+
+test('Flow and Flow Music jobs share one file without answering for each other', async () => {
+  const store = await import('../src/store.js');
+  const clip = store.createJob({ prompt: 'a red kite', mode: 'image' });
+  const song = store.createJob({ service: 'music', status: 'generating', sound: 'solo piano' });
+  assert.equal(store.getJob().id, clip.id, 'the latest job, asked for by a Flow tool, is the Flow one');
+  assert.equal(store.getJob(undefined, 'music').id, song.id);
+  assert.equal(store.getJob(song.id).service, 'music', 'a job is always found by its id');
+  assert.deepEqual(store.listJobs(5).map((j) => j.id), [clip.id], 'music jobs stay out of the Flow list');
+  assert.deepEqual(store.listJobs(5, 'music').map((j) => j.id), [song.id]);
+});

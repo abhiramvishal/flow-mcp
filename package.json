@@ -1,6 +1,6 @@
 {
   "name": "@abhiramvishal/google-flow-mcp",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Unofficial MCP server for Google Flow and Flow Music: generate Veo / Omni video, Nano Banana images and Lyria songs from Claude or any MCP client, storyboard and cut films with their music, in your own signed-in Chrome, with your own credits",
   "type": "module",
   "license": "MIT",
@@ -54,7 +54,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "playwright-core": "^1.49.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.7"
   },
   "publishConfig": {
     "access": "public"

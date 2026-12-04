@@ -717,9 +717,16 @@ async function tilesOfJob(page, job) {
   return jobTiles(job, await readTiles(page)) ?? jobTiles(job, await readAllTiles(page), true) ?? [];
 }
 
-export async function jobStatus({ jobId, waitSeconds = 0 } = {}) {
-  let job = store.getJob(jobId);
+/** A Flow job by id, or the latest one. Flow Music jobs live in the same file and have their own tools. */
+function flowJob(jobId) {
+  const job = store.getJob(jobId);
   if (!job) throw new FlowError('JOB_NOT_FOUND', jobId ? `No job "${jobId}".` : 'No jobs yet.');
+  if (job.service === 'music') throw new FlowError('JOB_NOT_FOUND', `"${jobId}" is a Flow Music job. Use flow_music_job and flow_music_download for it.`);
+  return job;
+}
+
+export async function jobStatus({ jobId, waitSeconds = 0 } = {}) {
+  let job = flowJob(jobId);
   const page = await getPage();
   await ensureProject(page, job.project);
 
@@ -781,14 +788,13 @@ export async function listMedia({ limit = 20 } = {}) {
   const page = await getPage();
   const project = await ensureProject(page);
   const tiles = (await readAllTiles(page)).map(({ dom, y, x, ...t }) => t);
-  return { project, total: tiles.length, media: tiles.slice(0, limit), recentJobs: store.listJobs(5).map((j) => ({ job_id: j.id, prompt: j.prompt.slice(0, 80), outputs: j.outputs, createdAt: j.createdAt })) };
+  return { project, total: tiles.length, media: tiles.slice(0, limit), recentJobs: store.listJobs(5).map((j) => ({ job_id: j.id, prompt: (j.prompt || '').slice(0, 80), outputs: j.outputs, createdAt: j.createdAt })) };
 }
 
 /** Finds one tile by index, exact title, or a job's output number. */
 async function locateTile(page, { index, title, jobId, output = 0 }) {
   if (jobId) {
-    const job = store.getJob(jobId);
-    if (!job) throw new FlowError('JOB_NOT_FOUND', `No job "${jobId}".`);
+    const job = flowJob(jobId);
     await ensureProject(page, job.project);
     const t = (await tilesOfJob(page, job))[output];
     if (!t || t.y == null) throw new FlowError('MEDIA_NOT_FOUND', `Job ${jobId} has no output ${output} in the project grid.`);

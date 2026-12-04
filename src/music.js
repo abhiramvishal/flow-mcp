@@ -333,8 +333,8 @@ export async function generate({ sound: soundText, lyrics, instrumental, title, 
 
 /** Where a music job stands. Opens its session to look; waits up to waitSeconds for it to finish. */
 export async function jobStatus({ jobId, waitSeconds = 0 } = {}, report) {
-  let job = store.getJob(jobId);
-  if (!job || job.service !== 'music') throw new FlowError('JOB_NOT_FOUND', jobId ? `No music job "${jobId}".` : 'The latest job is not a music job; pass a job_id from flow_music_generate.');
+  let job = store.getJob(jobId, 'music');
+  if (!job || job.service !== 'music') throw new FlowError('JOB_NOT_FOUND', jobId ? `No music job "${jobId}".` : 'No music jobs yet.');
   if (job.status === 'done') return describeJob(job);
   const page = await getMusicPage();
   await requireSignedIn(page);

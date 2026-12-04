@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Calls the server over real MCP stdio against your signed-in Flow window.
 // Spends no credits: video calls are dry runs and the real generation is one image
-// (refused unless Flow quotes 0 credits). It uploads one small image and trashes it again.
+// (refused unless Flow quotes 0 credits). It uploads one small image and moves both to the project's Trash afterwards.
 // Usage: node scripts/smoke-test.js
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,6 +50,7 @@ if (gen.job_id) {
 }
 await call('flow_trash', { title: 'flow-mcp-smoke.png' });
 await call('flow_list_media', { limit: 3 });
+if (gen.job_id) await call('flow_trash', { job_id: gen.job_id }); // leave the project as it was found
 await client.close();
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);
