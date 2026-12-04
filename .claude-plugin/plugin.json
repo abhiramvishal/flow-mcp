@@ -1,9 +1,9 @@
 {
   "name": "flow-mcp",
-  "version": "1.0.0",
-  "description": "Generate Veo / Omni video and Nano Banana images in Google Flow from Claude, with your own Flow credits. Ships the MCP server and a skill for directing shots.",
+  "version": "1.1.1",
+  "description": "Generate Veo / Omni video and Nano Banana images in Google Flow and Lyria songs in Google Flow Music from Claude, and cut them into films, with your own credits. Ships the MCP server and a skill for directing shots and scoring them.",
   "license": "MIT",
-  "keywords": ["google-flow", "veo", "video", "image", "mcp"],
+  "keywords": ["google-flow", "flow-music", "lyria", "veo", "video", "image", "music", "mcp"],
   "mcpServers": {
     "flow": { "command": "npx", "args": ["-y", "@abhiramvishal/google-flow-mcp"] }
   }

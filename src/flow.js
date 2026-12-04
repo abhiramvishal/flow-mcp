@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getPage, FLOW_URL, DOWNLOAD_DIR, DIAGNOSTICS_DIR } from './browser.js';
 import * as store from './store.js';
+import { FlowError } from './errors.js';
 
 const TILE = 'flow-grid-tile-container';
 const CHIP = 'flow-image-ingredient-chip button';
@@ -12,15 +13,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
 const mediaUrl = (project, id) => `${project}/edit/${id}`;
 
-/** An error with a stable code the calling agent can branch on. */
-export class FlowError extends Error {
-  constructor(code, message) {
-    super(`${code}: ${message}`);
-    this.code = code;
-  }
-}
+export { FlowError };
 
-function defaultCap() {
+export function defaultCap() {
   const v = process.env.FLOW_MCP_MAX_CREDITS;
   if (v === undefined || v === '') return 100;
   if (/^(none|off|unlimited)$/i.test(v)) return null;
@@ -235,37 +230,122 @@ async function readOptions(page, mode) {
 
 // ------------------------------------------------------------------- tiles
 
+// Flow draws its grid as a virtual list: once a project has more than a screenful or two, only the rows near the
+// viewport exist in the page. So nothing here may count tiles or address one by its place in the page. A tile is
+// known by its media id where the page shows one, and by where it sits in the whole grid (y, x) otherwise.
+
+/** Scrolls the grid and waits for Flow to draw the rows there. Returns where it ended up and how far it goes. */
+async function gridScroll(page, top) {
+  const at = await page.evaluate(
+    ({ sel, top }) => {
+      const first = document.querySelector('cdk-virtual-scroll-viewport') || document.querySelector(sel);
+      let sc = first?.parentElement;
+      while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight + 4)) sc = sc.parentElement;
+      if (!sc) return { top: 0, height: 0, view: 0, moved: false };
+      const moved = Math.abs(sc.scrollTop - top) > 1;
+      if (moved) sc.scrollTop = top;
+      return { top: sc.scrollTop, height: sc.scrollHeight, view: sc.clientHeight, moved };
+    },
+    { sel: TILE, top },
+  );
+  if (at.moved) await sleep(350);
+  return at;
+}
+
+/** The tiles that are in the page right now, newest first. */
 async function readTiles(page) {
-  return page.locator(TILE).evaluateAll((els) =>
-    els.map((el, index) => {
+  const tiles = await page.locator(TILE).evaluateAll((els) => {
+    const first = document.querySelector('cdk-virtual-scroll-viewport') || els[0];
+    let sc = first?.parentElement;
+    while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight + 4)) sc = sc.parentElement;
+    const box = sc ? sc.getBoundingClientRect() : { top: -window.scrollY, left: -window.scrollX };
+    const off = sc ? sc.scrollTop : 0;
+    return els.map((el, dom) => {
+      const r = el.getBoundingClientRect();
       const title = el.getAttribute('aria-label') || '';
       // A tile that is still generating shows its prompt as text; leave it out before looking for failure wording.
       const text = (el.innerText || '').replace(/\s+/g, ' ').trim().replace(title, '').trim();
       const pct = text.match(/(\d+)\s?%/);
       const video = el.querySelector('video');
       const img = el.querySelector('img');
-      const ready = !pct && !!((video && (video.currentSrc || video.getAttribute('src'))) || (img && img.getAttribute('src')));
+      const isVideo = !!(video || el.querySelector('flow-video-tile') || /videocam/.test(text));
+      const hasVideo = !!(video && (video.currentSrc || video.getAttribute('src')));
+      const hasImage = !!(img && img.getAttribute('src'));
+      // A video that is still rendering can show its start frame as a thumbnail; a finished one has a player or a play icon.
+      const ready = !pct && (isVideo ? hasVideo || (hasImage && /play_circle/.test(text)) : hasImage);
       const failed = !ready && !pct && /fail|error|couldn.t|unable|violat|polic|try again|went wrong/i.test(text);
       return {
-        index,
+        dom,
+        index: dom,
+        y: Math.round(r.top - box.top + off),
+        x: Math.round(r.left - box.left),
         title,
-        type: video || el.querySelector('flow-video-tile') || /videocam/.test(text) ? 'video' : 'image',
+        type: isVideo ? 'video' : 'image',
         status: ready ? 'done' : failed ? 'failed' : 'generating',
         progress: pct ? Number(pct[1]) : undefined,
         mediaId: img?.getAttribute('data-media-id') || undefined,
         resolution: el.querySelector('.resolution-badge')?.textContent.trim() || undefined,
         detail: failed ? text.slice(0, 200) : undefined,
       };
-    }),
-  );
+    });
+  });
+  return tiles;
+}
+
+const sameSpot = (a, b) => Math.abs(a.y - b.y) <= 6 && Math.abs(a.x - b.x) <= 6;
+
+/** Every tile of the project, newest first, by scrolling the grid from top to bottom. `index` counts across the whole grid. */
+async function readAllTiles(page) {
+  const all = [];
+  let top = 0;
+  for (let i = 0; i < 400; i++) {
+    const at = await gridScroll(page, top);
+    for (const t of await readTiles(page)) {
+      if (!all.some((o) => (t.mediaId && o.mediaId === t.mediaId) || sameSpot(o, t))) all.push(t);
+    }
+    if (!at.view || at.top + at.view >= at.height - 4) break;
+    top = at.top + Math.max(200, Math.round(at.view * 0.85));
+  }
+  await gridScroll(page, 0);
+  return all.sort((a, b) => a.y - b.y || a.x - b.x).map((t, index) => ({ ...t, index }));
+}
+
+/** Brings a tile found earlier back into the page and returns it as it is now, with a locator. */
+async function showTile(page, t) {
+  if (t?.y == null) return null;
+  await gridScroll(page, Math.max(0, t.y - 140));
+  const now = await readTiles(page);
+  const hit = (t.mediaId && now.find((o) => o.mediaId === t.mediaId)) || now.find((o) => sameSpot(o, t) && (!t.mediaId || !o.mediaId));
+  return hit ? { ...hit, index: t.index, locator: page.locator(TILE).nth(hit.dom) } : null;
+}
+
+/** Remembers what leads the grid, so that what is added in front of it afterwards can be told apart. */
+async function frontMark(page) {
+  await gridScroll(page, 0);
+  const tiles = await readTiles(page);
+  if (!tiles.length) return { empty: true };
+  const i = tiles.findIndex((t) => t.mediaId);
+  return i < 0 ? { title: tiles[0].title, ahead: 0 } : { mediaId: tiles[i].mediaId, title: tiles[i].title, ahead: i };
+}
+
+/** The tiles in front of a mark, or null when the mark is not among these tiles. */
+function sinceMark(mark, tiles) {
+  if (mark.empty) return tiles;
+  const i = mark.mediaId ? tiles.findIndex((t) => t.mediaId === mark.mediaId) : tiles.findIndex((t) => t.title === mark.title);
+  return i < 0 ? null : tiles.slice(0, Math.max(0, i - (mark.ahead || 0)));
+}
+
+/** What has been added since the mark, looking at the top of the grid first and through all of it if need be. */
+async function addedSince(page, mark) {
+  await gridScroll(page, 0);
+  return sinceMark(mark, await readTiles(page)) ?? sinceMark(mark, await readAllTiles(page)) ?? [];
 }
 
 /** Opens a tile to read the media id from its URL, then returns to the grid. */
-async function resolveMediaId(page, index) {
+async function resolveMediaId(page, t) {
   const root = projectRoot(page.url());
-  const tile = page.locator(TILE).nth(index);
   try {
-    await tile.scrollIntoViewIfNeeded();
+    const tile = (await showTile(page, t)).locator;
     await tile.locator('video, img').first().click({ timeout: 8000 });
     await page.waitForURL(/\/edit\/[^/?#]+/, { timeout: 15000 });
     const id = page.url().match(/\/edit\/([^/?#]+)/)[1];
@@ -293,18 +373,21 @@ async function uploadFiles(page, files) {
   for (const f of files) {
     if (!path.isAbsolute(f) || !fs.existsSync(f)) throw new FlowError('FILE_NOT_FOUND', `"${f}" must be an absolute path to an existing file.`);
   }
-  const before = await page.locator(TILE).count();
+  const mark = await frontMark(page);
   await page.getByRole('button', { name: 'Add media menu' }).click();
   const chooser = page.waitForEvent('filechooser', { timeout: 10000 });
   await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
   await (await chooser).setFiles(files);
-  for (let i = 0; i < 40 && (await page.locator(TILE).count()) < before + files.length; i++) await sleep(500);
-  const added = (await page.locator(TILE).count()) - before;
+  let added = 0;
+  for (let i = 0; i < 40 && added < files.length; i++) {
+    await sleep(500);
+    added = (await addedSince(page, mark)).length;
+  }
   if (added < files.length) {
     throw new FlowError('UPLOAD_FAILED', `Flow accepted ${Math.max(added, 0)} of ${files.length} file(s). Check the format (PNG, JPEG, WebP) and the Chrome window.`);
   }
   await waitForUploads(page);
-  return (await readTiles(page)).slice(0, added);
+  return (await addedSince(page, mark)).slice(-added);
 }
 
 // --------------------------------------------------------------- composer
@@ -390,7 +473,9 @@ export async function status() {
   if (out.signedIn && out.inProject) {
     out.project = await page.getByRole('heading').first().innerText().catch(() => undefined);
     out.currentSettings = clean(await settingsTrigger(page).innerText().catch(() => ''));
-    out.mediaCount = await page.locator(TILE).count();
+    // Only a grid short enough to be drawn whole can be counted without scrolling through it; flow_list_media does that.
+    const grid = await gridScroll(page, 0);
+    if (grid.height <= grid.view + 4) out.mediaCount = await page.locator(TILE).count();
   }
   out.spendCapPerCall = defaultCap();
   if (!out.signedIn) {
@@ -496,6 +581,7 @@ export async function generate({
   download: autoDownload = false,
   downloadVariant = 'original',
   outputDir,
+  project: wantProject,
 }) {
   const frames = !!(startFrame || endFrame);
   if (frames && ingredients.length) throw new FlowError('BAD_INPUT', 'Use either start_frame/end_frame or ingredients, not both; Flow has one input mode per generation.');
@@ -503,7 +589,7 @@ export async function generate({
   if (endFrame && !startFrame) throw new FlowError('BAD_INPUT', 'end_frame needs a start_frame.');
 
   const page = await getPage();
-  const project = await ensureProject(page);
+  const project = await ensureProject(page, wantProject);
   const cap = maxCredits ?? defaultCap();
 
   // Local files are uploaded into the project first (free), then attached by title.
@@ -562,7 +648,7 @@ export async function generate({
     }
   }
 
-  const before = await page.locator(TILE).count();
+  const mark = await frontMark(page);
   await promptBox(page).click();
   await page.keyboard.insertText(prompt);
   await sleep(300);
@@ -572,7 +658,7 @@ export async function generate({
   let added = 0;
   for (let i = 0; i < 40 && added < 1; i++) {
     await sleep(500);
-    added = (await page.locator(TILE).count()) - before;
+    added = (await addedSince(page, mark)).length;
   }
   if (added < 1) {
     const notice = await page
@@ -582,11 +668,11 @@ export async function generate({
     await page.bringToFront();
     throw new FlowError(
       'NOT_STARTED',
-      `Flow did not start a generation, so no credits should have been spent. ${notice.map(clean).filter(Boolean).join(' | ') || 'Check the Chrome window: Flow may be asking for something (a verification, a policy notice, or more credits).'}`,
+      `Flow did not show a new item, so no credits should have been spent. Before sending a paid generation again, check flow_credits and flow_list_media. ${notice.map(clean).filter(Boolean).join(' | ') || 'Check the Chrome window: Flow may be asking for something (a verification, a policy notice, or more credits).'}`,
     );
   }
   await sleep(1500);
-  added = Math.max(added, (await page.locator(TILE).count()) - before);
+  added = Math.max(added, (await addedSince(page, mark)).length);
 
   store.recordSpend({ credits: settings.credits ?? 0, mode, model: settings.model, project });
   const job = store.createJob({
@@ -595,7 +681,7 @@ export async function generate({
     mode,
     settings,
     outputs: added,
-    tilesBefore: before,
+    mark,
     references: frames || refs.ingredients.length ? refs : undefined,
     autoDownload: autoDownload ? { variant: downloadVariant, outputDir } : undefined,
   });
@@ -604,17 +690,31 @@ export async function generate({
   return { submitted: true, ...(await jobStatus({ jobId: job.id, waitSeconds: timeoutSeconds })) };
 }
 
-/** The job's tiles: they sit `tilesBefore` from the end of the grid, whatever was generated since. */
-function jobTiles(job, tiles) {
-  const start = tiles.length - job.tilesBefore - job.outputs;
-  const pos = start < 0 ? [] : tiles.slice(start, start + job.outputs);
-  if (!job.media) return pos;
+/**
+ * The job's tiles among `tiles`, or null when that cannot be told from these tiles alone (`whole` says they are the
+ * entire grid). A running job's tiles sit just in front of the mark taken before it was sent, whatever has been
+ * generated since; jobs recorded before marks existed are counted from the end of the grid.
+ */
+function jobTiles(job, tiles, whole = false) {
+  let pos;
+  if (job.mark && !job.mark.empty) {
+    const front = sinceMark(job.mark, tiles);
+    pos = front && (front.length >= job.outputs ? front.slice(front.length - job.outputs) : []);
+  } else if (whole) {
+    const start = tiles.length - (job.tilesBefore || 0) - job.outputs;
+    pos = start < 0 ? [] : tiles.slice(start, start + job.outputs);
+  }
+  if (!job.media) return pos ?? null;
   // Finished jobs are pinned: by media id where the grid shows one, else position confirmed by title, else title.
-  return job.media.map(
-    (m, i) =>
-      tiles.find((t) => m.mediaId && t.mediaId === m.mediaId) ||
-      (pos[i]?.title === m.title ? pos[i] : tiles.find((t) => t.title === m.title)) || { ...m, index: undefined, status: m.status === 'failed' ? 'failed' : 'missing' },
-  );
+  const found = job.media.map((m, i) => tiles.find((t) => m.mediaId && t.mediaId === m.mediaId) || (pos?.[i]?.title === m.title ? pos[i] : tiles.find((t) => t.title === m.title)));
+  if (!whole && found.some((t, i) => !t && job.media[i].status !== 'failed')) return null;
+  return found.map((t, i) => t || { ...job.media[i], index: undefined, y: undefined, status: job.media[i].status === 'failed' ? 'failed' : 'missing' });
+}
+
+/** Looks for a job's tiles at the top of the grid, where a running job's are, then through the whole grid. */
+async function tilesOfJob(page, job) {
+  await gridScroll(page, 0);
+  return jobTiles(job, await readTiles(page)) ?? jobTiles(job, await readAllTiles(page), true) ?? [];
 }
 
 export async function jobStatus({ jobId, waitSeconds = 0 } = {}) {
@@ -626,10 +726,16 @@ export async function jobStatus({ jobId, waitSeconds = 0 } = {}) {
   const deadline = Date.now() + waitSeconds * 1000;
   let tiles = [];
   for (;;) {
-    const all = await readTiles(page);
-    tiles = jobTiles(job, all);
+    tiles = await tilesOfJob(page, job);
     if (!tiles.length) throw new FlowError('MEDIA_NOT_FOUND', "This job's media is no longer where it was in the project grid (items were deleted or the project changed).");
-    if (tiles.every((t) => t.status !== 'generating') || Date.now() >= deadline) break;
+    if (tiles.every((t) => t.status !== 'generating')) {
+      // Flow redraws tiles while it renders; believe "finished" only when a second look agrees.
+      if (job.media) break;
+      await sleep(2000);
+      tiles = await tilesOfJob(page, job);
+      if (tiles.length && tiles.every((t) => t.status !== 'generating')) break;
+    }
+    if (Date.now() >= deadline) break;
     await sleep(3000);
   }
   const finished = tiles.every((t) => t.status !== 'generating');
@@ -638,9 +744,9 @@ export async function jobStatus({ jobId, waitSeconds = 0 } = {}) {
     // Pin each output to its Flow media id so later calls do not depend on grid order.
     const media = [];
     for (const t of tiles) {
-      const mediaId = t.status === 'done' ? t.mediaId || (await resolveMediaId(page, t.index)) : undefined;
+      const mediaId = t.status === 'done' ? t.mediaId || (await resolveMediaId(page, t)) : undefined;
       // Flow replaces the prompt with a short title once the item is ready; read it again after the round trip.
-      const title = (await readTiles(page))[t.index]?.title || t.title;
+      const title = (await showTile(page, t))?.title || t.title;
       media.push({ title, type: t.type, status: t.status, mediaId, url: mediaId ? mediaUrl(job.project, mediaId) : undefined, detail: t.detail });
     }
     job = store.updateJob(job.id, { media, finishedAt: new Date().toISOString() });
@@ -667,13 +773,14 @@ export async function jobStatus({ jobId, waitSeconds = 0 } = {}) {
     prompt: job.prompt,
     media: job.media || tiles.map(({ index, title, type, status: s, progress }) => ({ index, title, type, status: s, progress })),
     files: job.files,
+    references: job.references,
   };
 }
 
 export async function listMedia({ limit = 20 } = {}) {
   const page = await getPage();
   const project = await ensureProject(page);
-  const tiles = await readTiles(page);
+  const tiles = (await readAllTiles(page)).map(({ dom, y, x, ...t }) => t);
   return { project, total: tiles.length, media: tiles.slice(0, limit), recentJobs: store.listJobs(5).map((j) => ({ job_id: j.id, prompt: j.prompt.slice(0, 80), outputs: j.outputs, createdAt: j.createdAt })) };
 }
 
@@ -683,13 +790,12 @@ async function locateTile(page, { index, title, jobId, output = 0 }) {
     const job = store.getJob(jobId);
     if (!job) throw new FlowError('JOB_NOT_FOUND', `No job "${jobId}".`);
     await ensureProject(page, job.project);
-    const all = await readTiles(page);
-    const t = jobTiles(job, all)[output];
-    if (!t || t.index == null) throw new FlowError('MEDIA_NOT_FOUND', `Job ${jobId} has no output ${output} in the project grid.`);
+    const t = (await tilesOfJob(page, job))[output];
+    if (!t || t.y == null) throw new FlowError('MEDIA_NOT_FOUND', `Job ${jobId} has no output ${output} in the project grid.`);
     return t;
   }
   await ensureProject(page);
-  const tiles = await readTiles(page);
+  const tiles = await readAllTiles(page);
   const t = title != null ? tiles.find((x) => x.title === title) || tiles.find((x) => x.title.toLowerCase().startsWith(title.toLowerCase())) : tiles[index ?? 0];
   if (!t) throw new FlowError('MEDIA_NOT_FOUND', title != null ? `No media titled "${title}" in the open project.` : `No media at index ${index}; the project has ${tiles.length} item(s).`);
   return t;
@@ -705,13 +811,14 @@ export async function download({ index, title, jobId, output, variant = 'origina
 
   const dir = path.resolve(outputDir || DOWNLOAD_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  const tile = page.locator(TILE).nth(info.index);
+  const tile = (await showTile(page, info))?.locator;
+  if (!tile) throw new FlowError('MEDIA_NOT_FOUND', `"${info.title}" is no longer where it was in the project grid.`);
+  let incoming;
   try {
     await tile.scrollIntoViewIfNeeded();
     await tile.hover();
     await tile.getByRole('button', { name: 'More options' }).click();
-    const pending = page.waitForEvent('download', { timeout: 300000 });
-    pending.catch(() => {});
+    incoming = await watchDownload(page, dir);
     await page.getByRole('menuitem', { name: 'Download' }).click();
     await sleep(900);
 
@@ -726,19 +833,58 @@ export async function download({ index, title, jobId, output, variant = 'origina
       const all = (await page.getByRole('menuitem').allInnerTexts()).map(clean);
       throw new FlowError('OPTION_UNAVAILABLE', `Download variant "${variant}" is not offered for this item. Sizes offered: ${all.filter((t) => /\d+p|4K|GIF|Original/i.test(t)).join('; ') || 'original only'}`);
     }
-    const file = await pending;
-    let target = path.join(dir, file.suggestedFilename());
+    const file = await incoming.finished;
+    let target = path.join(dir, path.basename(file.name || `${info.title || 'flow'}.${info.type === 'video' ? 'mp4' : 'jpg'}`));
     if (fs.existsSync(target)) {
       const ext = path.extname(target);
       target = `${target.slice(0, -ext.length || undefined)}-${Date.now()}${ext}`;
     }
-    await file.saveAs(target);
+    fs.renameSync(file.path, target);
     const bytes = fs.statSync(target).size;
     if (bytes === 0) throw new FlowError('DOWNLOAD_FAILED', 'Flow delivered an empty file.');
     return { path: target, bytes, title: info.title, type: info.type, variant };
   } finally {
+    await incoming?.done();
     await closeOverlays(page);
   }
+}
+
+/**
+ * Chrome has one download folder per profile, and the last program to attach decides which. The MCP server, the
+ * studio and `doctor` all attach to the same Chrome, so Playwright's own download handling can wait for a file in a
+ * folder Chrome has stopped writing to (it then lands in ~/Downloads). Each download therefore claims the folder
+ * for itself, right before it starts, and follows Chrome's own progress events. Only one process drives the tab at
+ * a time (see queue.js), so two claims never overlap.
+ */
+async function watchDownload(page, dir, timeoutMs = 300000) {
+  const cdp = await page.context().browser().newBrowserCDPSession();
+  const inbox = fs.mkdtempSync(path.join(dir, '.incoming-'));
+  let timer;
+  let begun = null;
+  const finished = new Promise((resolve, reject) => {
+    cdp.on('Browser.downloadWillBegin', (e) => {
+      begun ||= e;
+    });
+    cdp.on('Browser.downloadProgress', (e) => {
+      if (!begun || e.guid !== begun.guid) return;
+      if (e.state === 'completed') resolve({ path: path.join(inbox, begun.guid), name: begun.suggestedFilename });
+      if (e.state === 'canceled') reject(new FlowError('DOWNLOAD_FAILED', 'Chrome cancelled the download. The item is still in Flow; download it again.'));
+    });
+    timer = setTimeout(() => reject(new FlowError('DOWNLOAD_FAILED', begun ? 'The download did not finish in 5 minutes. The item is still in Flow; download it again.' : 'Flow did not start a download. The item is still in Flow; try again.')), timeoutMs);
+  });
+  finished.catch(() => {});
+  const done = async () => {
+    clearTimeout(timer);
+    await cdp.detach().catch(() => {});
+    fs.rmSync(inbox, { recursive: true, force: true });
+  };
+  try {
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: inbox, eventsEnabled: true });
+  } catch (err) {
+    await done();
+    throw err;
+  }
+  return { finished, done };
 }
 
 export async function upload({ files }) {
@@ -752,8 +898,13 @@ export async function trash({ index, title, jobId, output } = {}) {
   if (index == null && title == null && !jobId) throw new FlowError('BAD_INPUT', 'Say which item: index, title, or job_id.');
   const page = await getPage();
   const info = await locateTile(page, { index, title, jobId, output });
-  const tile = page.locator(TILE).nth(info.index);
-  const before = await page.locator(TILE).count();
+  const tile = (await showTile(page, info))?.locator;
+  if (!tile) throw new FlowError('MEDIA_NOT_FOUND', `"${info.title}" is no longer where it was in the project grid.`);
+  const still = async () => {
+    const now = await showTile(page, info);
+    return !!now && (info.mediaId ? now.mediaId === info.mediaId : now.title === info.title);
+  };
+  let removed = false;
   try {
     await tile.scrollIntoViewIfNeeded();
     await tile.hover();
@@ -762,11 +913,13 @@ export async function trash({ index, title, jobId, output } = {}) {
     await sleep(800);
     const confirm = page.getByRole('dialog').getByRole('button', { name: /trash|delete|confirm|move/i }).first();
     if (await confirm.isVisible().catch(() => false)) await confirm.click();
-    for (let i = 0; i < 20 && (await page.locator(TILE).count()) >= before; i++) await sleep(300);
+    for (let i = 0; i < 20 && !removed; i++) {
+      await sleep(300);
+      removed = !(await still());
+    }
   } finally {
     await closeOverlays(page);
   }
-  const removed = (await page.locator(TILE).count()) < before;
   if (!removed) throw new FlowError('UI_NOT_FOUND', `"${info.title}" is still in the grid; Flow did not move it to the trash.`);
   return { trashed: info.title, type: info.type, note: "It is in the project's Trash in Flow and can be restored there." };
 }
